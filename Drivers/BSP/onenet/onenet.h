@@ -24,7 +24,6 @@ extern char MQTT_UserName[100]; //MQTT_用户名
 extern char MQTT_PassWord[200]; //MQTT_密码
 
 #define MQTT_BUFFER_SIZE    512
-#define SUBSCRIBE_CODE_LSB      0x01        //订阅报文可变报头的报文标识码的LSB，MSB为0即可
 
 typedef struct
 {
@@ -49,16 +48,14 @@ typedef struct
 
 //阿里云用户名初始化
 void mqtt_login_init(char *ProductKey,char *DeviceName,char *Etime,char *DeviceSecret);
-
-
 //MQTT协议相关函数声明
-uint8_t mqtt_publish_data(char *topic, char *message, uint8_t qos);    //发布数据
-uint8_t mqtt_subscribe_topic(char *topic,uint8_t qos,uint8_t whether); //订阅主题
-void mqtt_init(void);                                                  //初始化
-uint8_t mqtt_connect(char *ClientID,char *Username,char *Password);    //Connect报文连接
-void mqtt_send_heart(void);                                            //心跳包
-void mqtt_disconnect(void);                                            //取消连接
-void mqtt_send_data(uint8_t *buf,uint16_t len);                        //利用esp8266发送数据[publish报文中的有效载荷]
+uint8_t mqtt_publish_data(char *topic, char *message, uint8_t qos);
+uint8_t mqtt_subscribe_topic(char *topic,uint8_t qos,uint8_t whether);
+void mqtt_init(void);
+uint8_t mqtt_connect(char *ClientID,char *Username,char *Password);
+void mqtt_send_heart(void);
+void mqtt_disconnect(void);
+void mqtt_send_data(uint8_t *buf,uint16_t len);
 void mqtt_send_response(uint8_t *id);
-uint8_t mqtt_receive_handle(uint8_t *data_received, Mqtt_RxData_Type *rx_data);    //接收服务器发送来的数据
+uint8_t mqtt_receive_handle(uint8_t *data_received, Mqtt_RxData_Type *rx_data);
 #endif

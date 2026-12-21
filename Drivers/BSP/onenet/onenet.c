@@ -124,8 +124,8 @@ void mqtt_init(void)
 
 
 /**
-  * @brief  构造CONNECT报文并连接服务器
-  * @note   本质上就是构造CONNECT报文并连接
+  * @brief  构造CONNECT报文并登录服务器
+  * @note   【注意事项】这里写调用该函数前需要注意的硬件前提或状态（例如：调用前必须先使能 RCC 时钟）
   * @param  ClientID: 客户端标识符(设备名称)
   * @param  Username: 用户名(产品ID)
   * @param  Password: 计算的token
@@ -246,7 +246,7 @@ uint8_t mqtt_connect(char *ClientID,char *Username,char *Password)
                 //如果接收完了 就将接收缓冲区数据复制一下 以防数据被覆盖
                 esp8266_copy_rxdata((char *)mqtt_rxbuf);
 
-            //检测CONNACK 如果是20 02 00 00 一致就说明连接成功了
+            //检测CONNACK 如果和20 02 00 00 一致就说明连接成功了
             if(mqtt_rxbuf[0]==parket_connetAck[0] && mqtt_rxbuf[1]==parket_connetAck[1] && mqtt_rxbuf[2]==parket_connetAck[2]) //连接成功
             {
                 return 0;//连接成功
@@ -256,26 +256,14 @@ uint8_t mqtt_connect(char *ClientID,char *Username,char *Password)
     return 1;
 }
 
-
-
-
-
-
-/**
-  * @brief   MQTT订阅/取消订阅
-  * @note   
-  * @param  topic: 要订阅的主题
-  * @param  qos: 消息等级
-  *           @arg 0: 最多分发一次
-  *           @arg 1: 至少分发一次
-  *           @arg 2: 仅分发一次
-  * @param  whether:  订阅/取消订阅请求
-  *           @arg 0: 取消订阅
-  *           @arg 1: 订阅
-  * @retval 返回订阅/取消订阅的结果
-  *           @retval 0: 订阅/取消订阅成功
-  *           @retval -1: 订阅/取消订阅失败
-  */
+/*
+函数功能: MQTT订阅/取消订阅数据打包函数
+函数参数:
+    topic       主题   
+    qos         消息等级 0:最多分发一次  1: 至少分发一次  2: 仅分发一次
+    whether     订阅/取消订阅请求包 (1表示订阅,0表示取消订阅)
+返回值: 0表示成功 1表示失败
+*/
 uint8_t mqtt_subscribe_topic(char *topic,uint8_t qos,uint8_t whether)
 {    
 //    uint8_t i;
@@ -283,141 +271,86 @@ uint8_t mqtt_subscribe_topic(char *topic,uint8_t qos,uint8_t whether)
     mqtt_txlen=0;
     int topiclen = strlen(topic);
     
-    /*
-    可变报头的长度【标识符】（2字节）加上有效载荷的长度【主题过滤器长度+2个字节的长度前缀+1个字节的服务等级要求】
-    */    
-    int DataLen = 2 + (topiclen+2) + (whether?1:0);
-    
-    
-    /******固定报头******/
+    int DataLen = 2 + (topiclen+2) + (whether?1:0);//可变报头的长度（2字节）加上有效载荷的长度
+    //固定报头
     //控制报文类型
-    if(whether)
-        mqtt_txbuf[mqtt_txlen++] = 0x82;    //通过判断固定报头第一个字节如果是0x82表示订阅
-    else
-        mqtt_txbuf[mqtt_txlen++] = 0xA2;    //通过判断固定报头第一个字节如果是0xA2表示取消订阅
-    
+    if(whether)mqtt_txbuf[mqtt_txlen++] = 0x82; //消息类型和标志订阅
+    else    mqtt_txbuf[mqtt_txlen++] = 0xA2;    //取消订阅
 
-    /*****剩余长度*****(不包括固定头部) 对可变报头+有效荷载的数据长度和128比较去判断最终剩余长度有多少数据存几个字节*/
+    //剩余长度
     do
     {
-        //有效荷载+可变报头的长度对128取余数用于判断第一个字节的剩余长度能不能存储下这些
         uint8_t encodedByte = DataLen % 128;
-        
-        //有效荷载+可变报头的长度对128取余商，决定下一个字节占几位
         DataLen = DataLen / 128;
-        
-        //如果取商大于0则第一位肯定是存不下得占用后边的字节
+        // if there are more data to encode, set the top bit of this byte
         if ( DataLen > 0 )
-            /*
-            用当前取余数的值和128逻辑与因为剩余长度是128进1。
-            比如是余数是28，那么28和128与就是0001 1100 | 1000 0000 = 1001 1100
-            其实这一步就是写剩余长度的第一个字节的值
-            */
             encodedByte = encodedByte | 128;
-        
-        /*商的值不大于0那就是等于0，那就说明第一位可以存下完整的有效载荷+可变报头的
-          直接将余数的值给当前的数组存起来也就是固定报头的第二位 作为剩余长度
-        */
         mqtt_txbuf[mqtt_txlen++] = encodedByte;
-    }while ( DataLen > 0 );
+    }while ( DataLen > 0 );    
     
     //可变报头
     mqtt_txbuf[mqtt_txlen++] = 0;            //消息标识符 MSB
-    mqtt_txbuf[mqtt_txlen++] = SUBSCRIBE_CODE_LSB;        //消息标识符 LSB
+    mqtt_txbuf[mqtt_txlen++] = 0x01;        //消息标识符 LSB
     //有效载荷
-    mqtt_txbuf[mqtt_txlen++] = BYTE1(topiclen);         //主题长度 MSB
-    mqtt_txbuf[mqtt_txlen++] = BYTE0(topiclen);         //主题长度 LSB
-    memcpy(&mqtt_txbuf[mqtt_txlen],topic,topiclen);    //将主题过滤器的值复制到mqtt_txbuf中
-    mqtt_txlen += topiclen;    //当前的mqtt_txlen即当前位置数据的总长度为目前mqtt_txlen长度+主题过滤器的长度【不包含服务质量要求长度】
+    mqtt_txbuf[mqtt_txlen++] = BYTE1(topiclen);//主题长度 MSB
+    mqtt_txbuf[mqtt_txlen++] = BYTE0(topiclen);//主题长度 LSB   
+    memcpy(&mqtt_txbuf[mqtt_txlen],topic,topiclen);
+    mqtt_txlen += topiclen;
     
-    
-    //如果whether为1表示订阅       如果不是不用加一个字节  订阅和取消订阅有效荷载的区别就在于有没有服务质量要求位
     if(whether)
     {
-       //继续加服务质量要求一个字节
        mqtt_txbuf[mqtt_txlen++] = qos;//QoS级别
     }
-
+    
 //    for(i=0;i<10;i++)
 //    {
-        //先清空mqtt_rxbuf
         memset(mqtt_rxbuf,0,mqtt_rxlen);
-        //发送订阅报文
         mqtt_send_data(mqtt_txbuf,mqtt_txlen);
 
         for(j=0;j<10;j++)
         {
             delay_ms(50);
-            //检测esp8266有没有接收数据完成            
             if (esp8266_wait_receive() == ESP8266_EOK)
-                //如果接收完了 就将接收缓冲区数据复制一下 以防数据被覆盖
                 esp8266_copy_rxdata((char *)mqtt_rxbuf);
-            //检测SUBACK 如果是90 03 00 SUBSCRIBE_CODE_LSB  00 一致就说明连接成功  只验证90 03 后边没有标识码没有验证前边对了后边基本没有问题
+
             if(mqtt_rxbuf[0]==parket_subAck[0] && mqtt_rxbuf[1]==parket_subAck[1]) //订阅成功               
             {
                 return 0;//订阅成功
             }
         }
 //    }
-    return 1; //订阅失败
+    return 1; //失败
 }
 
-
-
-/**
-  * @brief  MQTT发布数据
-  * @note   
-  * @param  topic: 要发布的主题
-  * @param  message: 要发布的数据是一个json结构具体看OneNet手册
-  * @param  qos: 消息等级
-  *           @arg 0: 最多分发一次
-  *           @arg 1: 至少分发一次
-  *           @arg 2: 仅分发一次
-  * @retval 返回值LUBLISH报文的长度
-  */
+//MQTT发布数据打包函数
+//topic   主题 
+//message 消息
+//qos     消息等级 
 uint8_t mqtt_publish_data(char *topic, char *message, uint8_t qos)
 {  
-    int topicLength = strlen(topic);
-    int messageLength = strlen(message);
+    int topicLength = strlen(topic);    
+    int messageLength = strlen(message);     
     static uint16_t id=0;
     int DataLen;
     mqtt_txlen=0;
     //有效载荷的长度这样计算：用固定报头中的剩余长度字段的值减去可变报头的长度
     //QOS为0时没有标识符
-    //数据长度         主题名      报文标识符       有效载荷
-    /*
-    如果Qos为1即Qos-H+Qos-L = 1，
-    如果Qos为0就不用多加两个字节的报文标识符
-    有效载荷完整长度是两个字节长度前缀+主题过滤器+两个字节的报文标识符+要发送的数据长度[有效荷载]
-    */
-    if(qos)
-        DataLen = (2+topicLength) + 2 + messageLength;       
-    else
-        DataLen = (2+topicLength) + messageLength;   
+    //数据长度             主题名   报文标识符   有效载荷
+    if(qos)    DataLen = (2+topicLength) + 2 + messageLength;       
+    else    DataLen = (2+topicLength) + messageLength;   
 
     //固定报头
-    //控制报文类型 低位全是0
-    mqtt_txbuf[mqtt_txlen++] = 0x30;   
+    //控制报文类型
+    mqtt_txbuf[mqtt_txlen++] = 0x30;    // MQTT Message Type PUBLISH  
 
-    //剩余长度(不包括固定头部) 对可变报头+有效荷载的数据长度和128比较去判断最终剩余长度有多少数据存几个字节
+    //剩余长度
     do
     {
-        //有效荷载+可变报头的长度对128取余数用于判断第一个字节的剩余长度能不能存储下这些
         uint8_t encodedByte = DataLen % 128;
-        //有效荷载+可变报头的长度对128取余商，决定下一个字节占几位
         DataLen = DataLen / 128;
-        
-        //如果取商大于0则第一位肯定是存不下得占用后边的字节
+        // if there are more data to encode, set the top bit of this byte
         if ( DataLen > 0 )
-            /*
-            用当前取余数的值和128逻辑与因为剩余长度是128进1。
-            比如是余数是28，那么28和128与就是0001 1100 | 1000 0000 = 1001 1100
-            其实这一步就是写剩余长度的第一个字节的值
-            */
             encodedByte = encodedByte | 128;
-        /*商的值不大于0那就是等于0，那就说明第一位可以存下完整的有效载荷+可变报头的
-          直接将余数的值给当前的数组存起来也就是固定报头的第二位 作为剩余长度
-        */
         mqtt_txbuf[mqtt_txlen++] = encodedByte;
     }while ( DataLen > 0 );    
     
@@ -426,29 +359,24 @@ uint8_t mqtt_publish_data(char *topic, char *message, uint8_t qos)
     memcpy(&mqtt_txbuf[mqtt_txlen],topic,topicLength);//拷贝主题
     mqtt_txlen += topicLength;
         
-    //报文标识符 如何Qos为1追加报文标识符的MSB、LSB两个字节
+    //报文标识符
     if(qos)
     {
         mqtt_txbuf[mqtt_txlen++] = BYTE1(id);
         mqtt_txbuf[mqtt_txlen++] = BYTE0(id);
         id++;
     }
-    //否则就不追究报文标识符的MSB、LSB两个字节直接追加有效载荷
     memcpy(&mqtt_txbuf[mqtt_txlen],message,messageLength);
-    mqtt_txlen += messageLength;    //最终整个发布报文的长度
+    mqtt_txlen += messageLength;
 
 //    int i = 0;
 //    for(i=0;i<mqtt_txlen;i++)
 //        printf("%02X ", mqtt_txbuf[i]);
 //    printf("\r\n");
-    //发送PBULISH报文
     mqtt_send_data(mqtt_txbuf,mqtt_txlen);
-    //返回报文的长度
     return mqtt_txlen;
 }
 
-
-//STM32 设备端用来接收并解析服务器（或云端）下发数据的核心处理函数
 uint8_t mqtt_receive_handle(uint8_t *data_received, Mqtt_RxData_Type *rx_data)
 {
     uint8_t *p;
@@ -498,17 +426,10 @@ uint8_t mqtt_receive_handle(uint8_t *data_received, Mqtt_RxData_Type *rx_data)
     return 0;
 }
 
-
-
-/**
-  * @brief  发送LUBLISH报文提交数据
-  * @note   测试用的
-  * @param  id: 发送的json结构的数据
-  */
 void mqtt_send_response(uint8_t *id)
 {
     char buf[128] = {0};
-    sprintf(buf,"{\"id\":\"%s\",\"code\":200,\"msg\":\"success\"}",id);    //将字符串起来是测试用的
+    sprintf(buf,"{\"id\":\"%s\",\"code\":200,\"msg\":\"success\"}",id);
     
     mqtt_publish_data(RELY_PUBLISH_TOPIC,(char *)buf,0);
     
@@ -517,21 +438,16 @@ void mqtt_send_response(uint8_t *id)
     printf("\r\n");
 }
 
-
-
-//发送心跳请求
 void mqtt_send_heart(void)
 {
     mqtt_send_data((uint8_t *)parket_heart,sizeof(parket_heart));
 }
 
-//取消连接
 void mqtt_disconnect(void)
 {
     mqtt_send_data((uint8_t *)parket_disconnet,sizeof(parket_disconnet));
 }
 
-//通过ESP8266发送数据
 void mqtt_send_data(uint8_t *buf,uint16_t len)
 {
     esp8266_send_data((char *)buf, len);
